@@ -464,10 +464,7 @@ class InputSectionTabWidget(qtw.QTabWidget):
         form.add_row(pwi.Title("Drivers"))
 
         form.add_row(pwi.IntSpinBox("n_speaker",
-                                    "Number of identical drivers sharing the enclosure."
-                                    "\nAll results are for the drivers together: SPL, impedance,"
-                                    "\ncurrent and forces are totals of all the drivers."
-                                    "\nThe passive radiator area ratio refers to their total Sd.",
+                                    "Number of identical drivers sharing the enclosure.",
                                     min_max=(1, None),
                                     ),
                      description="Number of drivers",
