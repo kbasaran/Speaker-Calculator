@@ -97,6 +97,8 @@ class MainWindow(qtw.QMainWindow):
         save_action = file_menu.addAction("Save state..", self.save_state_to_file)
         file_menu.addSeparator()
         report_action = file_menu.addAction("Create report..", self.create_report)
+        file_menu.addSeparator()
+        quit_action = file_menu.addAction("Quit", self.close)  # this window only; the app exits with the last one
 
         edit_menu = menu_bar.addMenu("Edit")
         settings_action = edit_menu.addAction("Settings..", lambda: SettingsDialog().exec())
