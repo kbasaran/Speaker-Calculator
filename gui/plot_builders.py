@@ -31,6 +31,20 @@ class PlotSpec:
     line_kwargs: dict[str, dict] = field(default_factory=dict)
 
 
+def _mark_single_driver(spk_sys, curves: dict) -> dict:
+    """Label the diaphragm curves as those of a single driver when there are several.
+
+    Every driver's cone moves the same way, so the diaphragm displacement and
+    velocity are per driver while e.g. SPL is a total. The model keys stay
+    fixed ("Diaphragm, RMS"), since other calculations look them up by name;
+    the remark is added here, where they become graph labels.
+    """
+    if spk_sys.n_speaker == 1:
+        return curves
+    return {key.replace("Diaphragm", "Diaphragm, single driver", 1) if key.startswith("Diaphragm") else key: val
+            for key, val in curves.items()}
+
+
 def _dotted_for_peak(curve_names) -> dict[str, dict]:
     """Line kwargs drawing 'peak' curves dotted, leaving RMS (and any others) solid."""
     return {name: {"linestyle": ":"} for name in curve_names if "peak" in name.lower()}
@@ -40,7 +54,7 @@ def build_spl(spk_sys, freqs, V_source, V_spk, W_spk) -> PlotSpec:
     curves = {}
 
     if spk_sys.speaker.Sd == 0:  # shaker or other with no diaphragm
-        accs = spk_sys.get_accelerations(V_source, freqs)
+        accs = _mark_single_driver(spk_sys, spk_sys.get_accelerations(V_source, freqs))
         curves.update({key.replace("Diaphragm", "Moving mass"): 20*np.log10(np.abs(acc)/1e-6)
                        for key, acc in accs.items() if "relative" not in key})
         title = f"Acceleration\n{_voltage_line(spk_sys, V_source, V_spk, W_spk)}"
@@ -53,10 +67,11 @@ def build_spl(spk_sys, freqs, V_source, V_spk, W_spk) -> PlotSpec:
 
         # Radiated SPL is proportional to volume velocity (Sd * velocity),
         # so calculate_spl is fed the volume velocity directly with sd=1.
-        U_driver = spk_sys.speaker.Sd * velocs["Diaphragm, RMS"]  # volume velocity
-        _, SPL = calculate_spl((freqs, U_driver), 1.0)
+        # The combined Sd covers all the drivers, so these are total SPL curves.
+        U_drivers = spk_sys.combined.Sd * velocs["Diaphragm, RMS"]  # volume velocity
+        _, SPL = calculate_spl((freqs, U_drivers), 1.0)
 
-        _, SPL_Xpeak_limited = calculate_spl((freqs, Xpeak_limited_velocities), spk_sys.speaker.Sd)
+        _, SPL_Xpeak_limited = calculate_spl((freqs, Xpeak_limited_velocities), spk_sys.combined.Sd)
 
         curves.update({"SPL piston mode, Xpeak limited": SPL_Xpeak_limited,
                        })
@@ -66,7 +81,7 @@ def build_spl(spk_sys, freqs, V_source, V_spk, W_spk) -> PlotSpec:
         # velocs["PR/vent"] is already the PR's physical outward velocity, so the
         # dir_pr_vent sign is baked in and its volume velocity adds directly.
         if spk_sys.passive_radiator is not None:
-            U_total = U_driver + spk_sys.passive_radiator.S * velocs["PR/vent, RMS"]  # volume velocity
+            U_total = U_drivers + spk_sys.passive_radiator.S * velocs["PR/vent, RMS"]  # volume velocity
             _, SPL_incl_pr = calculate_spl((freqs, U_total), 1.0)
             curves.update({"SPL piston mode incl. radiator": SPL_incl_pr})
 
@@ -81,11 +96,12 @@ def build_spl(spk_sys, freqs, V_source, V_spk, W_spk) -> PlotSpec:
 
 def build_impedance(spk_sys, freqs, V_source, V_spk, W_spk) -> PlotSpec:
     # Plot the impedance magnitude |Z| (what impedance analyzers measure and what
-    # sets the amplifier load I = V/|Z|), not the real part. No voice-coil
-    # inductance is modelled, so |Z| stays flat at high frequency.
+    # sets the amplifier load I = V/|Z|), not the real part. When the voice-coil
+    # inductance Le is non-zero, |Z| rises at high frequency; with Le == 0 it
+    # settles to the coil resistance above resonance.
     curves = {key: np.abs(val) for key, val in spk_sys.get_Z(freqs).items()}
     return PlotSpec(curves,
-                    title="Electrical impedance magnitude |Z| (no inductance)",
+                    title="Electrical impedance magnitude |Z|",
                     ylabel="ohm",
                     ylimits_policy="impedance",
                     )
@@ -95,6 +111,7 @@ def build_relative_displacements(spk_sys, freqs, V_source, V_spk, W_spk) -> Plot
     curves = {key: np.abs(val) * 1e3
               for key, val in spk_sys.get_displacements(V_source, freqs).items()
               if "relative" in key}
+    curves = _mark_single_driver(spk_sys, curves)
 
     if not curves:
         title = "Displacements - relative to parent body\n-No parent body in this model-"
@@ -114,6 +131,7 @@ def build_displacements(spk_sys, freqs, V_source, V_spk, W_spk) -> PlotSpec:
               if "relative" not in key}
     if isinstance(spk_sys.passive_radiator, BassReflexPort):
         curves = {key: val for key, val in curves.items() if "vent" not in key.lower()}
+    curves = _mark_single_driver(spk_sys, curves)
     return PlotSpec(curves,
                     title=f"Absolute displacements\n{_voltage_line(spk_sys, V_source, V_spk, W_spk)}",
                     ylabel="mm",
@@ -131,6 +149,7 @@ def build_forces(spk_sys, freqs, V_source, V_spk, W_spk) -> PlotSpec:
 
 def build_velocities(spk_sys, freqs, V_source, V_spk, W_spk) -> PlotSpec:
     curves = {key: np.abs(val) for key, val in spk_sys.get_velocities(V_source, freqs).items()}
+    curves = _mark_single_driver(spk_sys, curves)
     return PlotSpec(curves,
                     title=f"Velocities\n{_voltage_line(spk_sys, V_source, V_spk, W_spk)}",
                     ylabel="m/s",

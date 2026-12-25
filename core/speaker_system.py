@@ -28,7 +28,7 @@ from sympy.physics import mechanics as mech
 from config.physics import air
 from core.calculations import make_output_matrices, make_state_matrix_A, make_state_matrix_B
 from core.components import Enclosure, ParentBody, PassiveRadiator, BassReflexPort
-from core.speaker_driver import SpeakerDriver
+from core.speaker_driver import CombinedDriver, SpeakerDriver
 
 # Peak vent air velocity above which a port tends to "chuff" (audible turbulence /
 # dynamic compression). ~17 m/s is the common conservative rule of thumb, roughly
@@ -42,6 +42,35 @@ _PORT_CHUFF_VELOCITY = 17.0  # m/s
 _F_MOTOR_TO_SUSPENSION_LOW_LIMIT = 1
 
 
+def excitation_at_speaker(spk_sys, V_source) -> tuple[float, float]:
+    """Voltage across the speaker terminals and the power into Re, from V_source.
+
+    A series resistance (source, cables) divides the source voltage down, so the
+    speaker only sees V_source * Re / R_sys. With several drivers both refer to
+    the combined driver: the voltage at the terminals of the whole set and the
+    total power into all the voice coils.
+    """
+    Re = spk_sys.combined.Re
+    V_spk = V_source / spk_sys.R_sys * Re
+    return V_spk, V_spk**2 / Re
+
+
+def voltage_line(spk_sys, V_source, V_spk, W_spk) -> str:
+    """Excitation voltage description, used in graph and window titles.
+
+    When the speaker Re equals the system resistance there is no series
+    network, so a single voltage is shown; otherwise both are reported. With
+    several drivers the voltage is across the whole wired set and the power is
+    the total into all of them, which the wording makes explicit.
+    """
+    several = spk_sys.n_speaker > 1
+    total = " total" if several else ""
+    if spk_sys.combined.Re == spk_sys.R_sys:
+        return f"{V_spk:.4g}V {W_spk:.3g}Watt{total} @ Re"
+    speaker = "Drivers" if several else "Speaker"
+    return f"System: {V_source:.4g}V, {speaker}: {V_spk:.4g}V {W_spk:.3g}Watt{total} @ Re"
+
+
 @dtc.dataclass
 class SpeakerSystem:
     speaker: SpeakerDriver
@@ -51,6 +80,8 @@ class SpeakerSystem:
     parent_body: None | ParentBody = None
     passive_radiator: None | PassiveRadiator = None
     dir_pr_vent: int = 1
+    n_speaker: int = 1  # number of identical drivers sharing the enclosure
+    coupling: None | str = None  # wiring of the drivers: None (single driver), "serial" or "parallel"
 
     def __post_init__(self):
         self._build_symbolic_ss_model()
@@ -228,13 +259,15 @@ class SpeakerSystem:
 
         parameter_names_to_values = {
 
-            "Mms": self.speaker.Mms,
-            "Kms": self.speaker.Kms,
-            "Rms": self.speaker.Rms,
-            "Sd": self.speaker.Sd,
-            "Bl": self.speaker.Bl,
-            "Re": self.speaker.Re,
-            "Le": self.speaker.Le,
+            # The model runs on the combined driver: all n_speaker drivers lumped
+            # into one (identical to the speaker itself when n_speaker == 1).
+            "Mms": self.combined.Mms,
+            "Kms": self.combined.Kms,
+            "Rms": self.combined.Rms,
+            "Sd": self.combined.Sd,
+            "Bl": self.combined.Bl,
+            "Re": self.combined.Re,
+            "Le": self.combined.Le,
 
             "Mpb": np.inf if self.parent_body is None else self.parent_body.m,
             "Kpb": 0 if self.parent_body is None else self.parent_body.k,
@@ -248,8 +281,8 @@ class SpeakerSystem:
 
             "Kair": 0 if self.enclosure is None else air.Kair,  # 0 is trickery a bit, to disable the housing formulas.
             "Vba": 0 if self.enclosure is None else self.enclosure.Vba(),  # in fact Vba is infinite when no enclosure. but infinite is not allowed.
-            "Rbox": 0 if self.enclosure is None else self.enclosure.R(self.speaker.Sd, self.speaker.Mms,
-                                                                      self.speaker.Kms),
+            "Rbox": 0 if self.enclosure is None else self.enclosure.R(self.combined.Sd, self.combined.Mms,
+                                                                      self.combined.Kms),
 
             "Rext": self.Rext,
 
@@ -269,17 +302,21 @@ class SpeakerSystem:
             if key in dataclass_field_names:
                 setattr(self, key, val)
             else:
-                raise KeyError("Not familiar with key '{key}'")
+                raise KeyError(f"Not familiar with key '{key}'")
+
+        # ---- All the drivers lumped into one. The model and every array-level
+        # result use this; per-driver quantities (Xpeak, Mmd, motor) stay on self.speaker.
+        self.combined: CombinedDriver = self.speaker.combined(self.n_speaker, self.coupling)
 
         # ---- Update scalars
-        self.R_sys = self.speaker.Re + self.Rext
+        self.R_sys = self.combined.Re + self.Rext
 
         # ---- Select the electrical model. A non-zero coil inductance turns the coil
         # current into a genuine state variable (the inductive model); a zero inductance
         # keeps it algebraic (the exact, order-6 resistive model). See
         # _build_symbolic_ss_model for why Le == 0 cannot be reached inside the inductive
         # model (it divides by Le), so the two models are kept separate.
-        self._symbolic_ss = (self._symbolic_ss_inductive if self.speaker.Le > 0
+        self._symbolic_ss = (self._symbolic_ss_inductive if self.combined.Le > 0
                              else self._symbolic_ss_resistive)
 
         # ---- Substitute values into the model matrices
@@ -293,14 +330,17 @@ class SpeakerSystem:
         if isinstance(self.enclosure, Enclosure):
             # self.Kair = air.Kair
             # box loss is stored as an acoustic resistance; refer it back to the
-            # driver's mechanical domain (x Sd**2) for the sealed-box damping ratio
-            Rbox_mech = self.enclosure.R(self.speaker.Sd, self.speaker.Mms, self.speaker.Kms) * self.speaker.Sd ** 2
+            # driver's mechanical domain (x Sd**2) for the sealed-box damping ratio.
+            # Evaluated on the combined driver: with N drivers this works out to one
+            # driver in a box of Vb/N, for serial and parallel wiring alike.
+            c = self.combined
+            Rbox_mech = self.enclosure.R(c.Sd, c.Mms, c.Kms) * c.Sd ** 2
             zeta_boxed_speaker = (
                                          Rbox_mech
-                                         + self.speaker.Rms + self.speaker.Bl ** 2 / self.speaker.Re) \
-                                 / 2 / ((self.speaker.Kms + self.enclosure.K(self.speaker.Sd)) * self.speaker.Mms) ** 0.5
+                                         + c.Rms + c.Bl ** 2 / c.Re) \
+                                 / 2 / ((c.Kms + self.enclosure.K(c.Sd)) * c.Mms) ** 0.5
 
-            fb_undamped = 1 / 2 / np.pi * ((self.speaker.Kms + self.enclosure.K(self.speaker.Sd)) / self.speaker.Mms) ** 0.5
+            fb_undamped = 1 / 2 / np.pi * ((c.Kms + self.enclosure.K(c.Sd)) / c.Mms) ** 0.5
 
             # Displacement *response-peak* frequency of the boxed driver (the "bump" on
             # the excursion/SPL curve) -- NOT the damped natural (ringing) frequency.
@@ -326,7 +366,7 @@ class SpeakerSystem:
             # Zeta is damping ratio. It is not damping coefficient (c) or quality factor (Q).
             # Zeta = c / 2 / (k*m)**0.5)
             # Q = (k*m)**0.5 / c
-            zeta2_free = self.parent_body.c / 2 / ((self.speaker.Mms + self.parent_body.m) * self.parent_body.k)**0.5
+            zeta2_free = self.parent_body.c / 2 / ((self.combined.Mms + self.parent_body.m) * self.parent_body.k)**0.5
             if self.parent_body.c > 0:
                 q2_free = 1 / 2 / zeta2_free
             elif self.parent_body.c == 0:
@@ -336,7 +376,7 @@ class SpeakerSystem:
 
             # assuming relative displacement between x1 and x2 are zero
             # i.e. blocked speaker
-            f2_undamped = 1 / 2 / np.pi * (self.parent_body.k / (self.speaker.Mms + self.parent_body.m))**0.5
+            f2_undamped = 1 / 2 / np.pi * (self.parent_body.k / (self.combined.Mms + self.parent_body.m))**0.5
 
             # Displacement *response-peak* frequency of the parent body -- NOT the
             # damped natural (ringing) frequency. Peaks at w0*sqrt(1 - 2*zeta**2), real
@@ -386,19 +426,26 @@ class SpeakerSystem:
         PR excursion (bottoming) for a passive radiator. Without `freqs` those two
         lines are simply omitted, so the summary still works without a sweep.
         """
-        V_spk = V_source / self.R_sys * self.speaker.Re
-        summary = self.speaker.get_summary(V_spk)
+        V_spk, W_spk = excitation_at_speaker(self, V_source)
+        # With several drivers the speaker and motor sections describe one of them;
+        # the System section, the drivers combined and the graphs are totals.
+        single_driver = ", single driver" if self.n_speaker > 1 else ""
+        summary = self.speaker.get_summary(V_spk, heading_note=single_driver)
 
-        summary += ("<h2>System</h2>"
-                    f"R<sub>sys</sub> : {self.R_sys:.2f} ohm"
-                    )
+        summary += "<h2>System</h2>"
+        if V_spk > 0:
+            # The drive level of the voltage-dependent values below (motor force,
+            # port velocity, PR excursion), worded as in the graph titles.
+            summary += f"Excitation : {voltage_line(self, V_source, V_spk, W_spk)}<br>"
+        summary += f"R<sub>sys</sub> : {self.R_sys:.2f} ohm"
 
         if V_spk > 0:
             # Evaluate suspension feasibility
-            f_motor = self.speaker.Bl * V_spk / self.speaker.Re
-            k_suspension_total = self.speaker.Kms
+            c = self.combined
+            f_motor = c.Bl * V_spk / c.Re
+            k_suspension_total = c.Kms
             if self.enclosure is not None:
-                k_suspension_total += self.enclosure.K(self.speaker.Sd)
+                k_suspension_total += self.enclosure.K(c.Sd)
 
             f_suspension = k_suspension_total * (self.speaker.Xpeak / 2)
             warn = ("<br>&#9888; low suspension recovery"
@@ -413,6 +460,20 @@ class SpeakerSystem:
         # Spacing is governed by the results box's default stylesheet, so each section
         # is just an <h4> heading plus a <p> body. Check the vent first since
         # BassReflexPort is a subclass of PassiveRadiator.
+
+        if self.n_speaker > 1:
+            # The values the model runs on: all the drivers lumped into one.
+            c = self.combined
+            summary += (
+                "<h4>Drivers combined</h4>"
+                "<p>"
+                f"{self.n_speaker} drivers, {self.coupling} wiring<br>"
+                f"R<sub>e</sub> : {c.Re:.2f} ohm&nbsp;&nbsp;&nbsp;&nbsp;"
+                f"Bl : {c.Bl:.4g} Tm<br>"
+                f"S<sub>d</sub> : {c.Sd * 1e4:.4g} cm²&nbsp;&nbsp;&nbsp;&nbsp;"
+                f"V<sub>as</sub> : {self._combined_Vas() * 1e3:.4g} l"
+                "</p>"
+                )
         if isinstance(self.passive_radiator, BassReflexPort):
             port = self.passive_radiator
             Vba = self.enclosure.Vba()
@@ -451,7 +512,8 @@ class SpeakerSystem:
             summary += (
                 "</p>"
                 "<p>"
-                f"S<sub>v</sub>/S<sub>d</sub> : {port.S / self.speaker.Sd:.3g}&nbsp;&nbsp;&nbsp;&nbsp;"
+                f"S<sub>v</sub>/S<sub>d{',total' if self.n_speaker > 1 else ''}</sub> : "
+                f"{port.S / self.combined.Sd:.3g}&nbsp;&nbsp;&nbsp;&nbsp;"
                 f"L/D : {port_len / diam:.3g}"
                 "</p>"
                 )
@@ -493,12 +555,15 @@ class SpeakerSystem:
                 "<h4>Enclosure</h4>"
                 "<p>"
                 f"Q<sub>tc</sub> : {self.Qtc:.3g}&nbsp;&nbsp;&nbsp;&nbsp;f<sub>b</sub> : {self.fb:.4g} Hz<br>"
-                f"K<sub>enc,s</sub> : {self.enclosure.K(self.speaker.Sd) / 1000:.4g} N/mm"
+                # Box stiffness felt by each driver: 1/N of the stiffness on the
+                # combined driver, to compare with K_ms under the speaker unit.
+                f"K<sub>enc,s</sub>{single_driver} : "
+                f"{self.enclosure.K(self.combined.Sd) / self.n_speaker / 1000:.4g} N/mm"
                 "</p>"
                 )
 
         if isinstance(self.parent_body, ParentBody):
-            coupled_masses = self.speaker.Mmd + getattr(self.passive_radiator, "m", 0)
+            coupled_masses = self.speaker.Mmd * self.n_speaker + getattr(self.passive_radiator, "m", 0)
             summary += (
                 "<h4>Parent body</h4>"
                 "<p>"
@@ -509,12 +574,17 @@ class SpeakerSystem:
 
         return summary
 
+    def _combined_Vas(self) -> float:
+        "Equivalent air volume of all the drivers together: N times one driver's V_as."
+        return air.Kair / self.combined.Kms * self.combined.Sd**2
+
     def _alpha_html(self) -> str:
         "Compliance-ratio fragment α = V_as / V_b, or empty when there is no box air."
         if self.enclosure is None or self.enclosure.Vb <= 0:
             return ""
-        alpha = self.speaker.Vas() / self.enclosure.Vb
-        return f"α (V<sub>as</sub>/V<sub>b</sub>) : {alpha:.3g}"
+        alpha = self._combined_Vas() / self.enclosure.Vb
+        vas = "V<sub>as,total</sub>" if self.n_speaker > 1 else "V<sub>as</sub>"
+        return f"α ({vas}/V<sub>b</sub>) : {alpha:.3g}"
 
     def _h_over_fs_html(self) -> str:
         """Tuning ratio in alignment-table notation, or empty when not applicable.
@@ -614,7 +684,11 @@ class SpeakerSystem:
     
     def get_currents(self, V_source, freqs: np.ndarray) -> dict:
         # Voltage argument given in RMS
-        # outputs in A
+        # outputs in A. This is the current drawn from the voltage source, which also
+        # flows through Rext. With several drivers it is the current into the wired
+        # set of drivers as a whole (the box terminals, when the wiring is inside the
+        # box). Each voice coil carries this current in serial wiring, and 1/N of it
+        # in parallel wiring.
         return {"Coil, RMS": self._get_response("i_coil", V_source, freqs)}
 
     def get_pressures(self, V_source, freqs: np.ndarray) -> dict:
@@ -643,15 +717,24 @@ class SpeakerSystem:
         # Voltage argument given in RMS
         # force coil means force generated by coil
         # force speaker means force generated by speaker (inertial forces)
+        # The coil and speaker forces are those of a single driver, labelled so when
+        # there are several. The passive radiator and parent body forces are of the
+        # whole system.
         accs = self.get_accelerations(V_source, freqs)
         i_coil = self.get_currents(V_source, freqs)["Coil, RMS"]
 
-        force_coil = self.speaker.Bl * i_coil
-        force_speaker = accs["Diaphragm, RMS"] * self.speaker.Mms  # inertial force
+        # The combined Bl carries the n_speaker factor, so dividing by it gives one
+        # driver's share: its own Bl times its own coil current, in serial and
+        # parallel wiring alike.
+        force_coil = self.combined.Bl * i_coil / self.n_speaker
+        force_speaker = accs["Diaphragm, RMS"] * self.speaker.Mms  # inertial force, one driver
+        force_speakers = accs["Diaphragm, RMS"] * self.combined.Mms  # inertial force, all drivers
 
+        per_driver = ", single driver" if self.n_speaker > 1 else ""
+        total = ", total" if self.n_speaker > 1 else ""
         forces = dict()
-        forces["Lorentz force, RMS"] = np.abs(force_coil)
-        forces["Force from speaker to parent body, RMS"] = force_speaker
+        forces[f"Lorentz force{per_driver}, RMS"] = np.abs(force_coil)
+        forces[f"Force from speaker to parent body{per_driver}, RMS"] = force_speaker
 
         if self.passive_radiator is None:
             force_pr = np.zeros(len(force_speaker))
@@ -667,7 +750,7 @@ class SpeakerSystem:
             force_pb = np.zeros(len(force_speaker))
         else:
             force_pb = accs["Parent body, RMS"] * self.parent_body.m  # inertial force
-            forces["Force from parent body to reference frame, RMS"] = force_pb + force_pr + force_speaker
+            forces[f"Force from parent body to reference frame{total}, RMS"] = force_pb + force_pr + force_speakers
 
         return forces
 
