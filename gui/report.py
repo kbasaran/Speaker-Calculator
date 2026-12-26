@@ -43,6 +43,7 @@ from generictools.graphing_widget import MatplotlibWidget
 
 from config.app_config import APP_DEFINITIONS, singleton_settings
 from gui import labels
+from gui.input_section_tab_widget import form_label_of
 from gui import session_io
 from gui.plot_builders import PLOT_BUILDERS, apply_spec, graph_is_available
 from utils.paths import get_main_dir
@@ -221,19 +222,6 @@ def _is_on_inactive_page(widget) -> bool:
     return False
 
 
-def _label_for(widget) -> str | None:
-    "The text of the form-row label of a widget, or None when it has no label."
-    parent = widget.parentWidget()
-    while parent is not None:
-        layout = parent.layout()
-        if isinstance(layout, qtw.QFormLayout):
-            label = layout.labelForField(widget)
-            if label is not None:
-                return label.text()
-        parent = parent.parentWidget()
-    return None
-
-
 def _display_value(widget) -> str:
     "What the widget shows the user, as text. '' for widgets that hold no value."
     if isinstance(widget, qtw.QButtonGroup):
@@ -290,7 +278,8 @@ def collect_extra_inputs(input_form, n_speaker: int = 1) -> list[tuple[str, list
             if name in INPUTS_VALUE_BEFORE_DASH:
                 value = value.split(" - ")[0].strip()
 
-            row = {"label": WIDGET_LABELS.get(name) or _label_for(probe) or name,
+            label = form_label_of(probe)
+            row = {"label": WIDGET_LABELS.get(name) or (label and label.text()) or name,
                    "value": value,
                    "unit": _unit_from_tooltip(probe.toolTip()),
                    "tooltip": probe.toolTip(),

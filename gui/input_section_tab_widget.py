@@ -1,4 +1,5 @@
 import os
+import json
 import logging
 
 from PySide6 import QtWidgets as qtw
@@ -10,17 +11,50 @@ from core.calculations import calculate_air_mass
 
 logger = logging.getLogger(__name__)
 
+HIGHLIGHT_COLOR = qtg.QColor("#e5484d")  # mid-luminance red: readable on light and dark themes alike
+
+
+def form_label_of(widget: qtw.QWidget) -> qtw.QLabel | None:
+    "The label of the form row that holds the widget, or None when it has none."
+    parent = widget.parentWidget()
+    while parent is not None:
+        layout = parent.layout()
+        if isinstance(layout, qtw.QFormLayout):
+            label = layout.labelForField(widget)
+            if label is not None:
+                return label
+        parent = parent.parentWidget()
+    return None
+
+
+def _value_changed_signal(widget) -> qtc.SignalInstance:
+    "The signal a value widget of the form emits when its value changes."
+    if isinstance(widget, qtw.QButtonGroup):
+        return widget.idToggled
+    if isinstance(widget, qtw.QCheckBox):
+        return widget.toggled
+    if isinstance(widget, qtw.QLineEdit):
+        return widget.textChanged
+    if isinstance(widget, qtw.QComboBox):
+        return widget.currentIndexChanged
+    return widget.valueChanged  # spin boxes
+
 
 class InputSectionTabWidget(qtw.QTabWidget):
     signal_good_beep = qtc.Signal()
     signal_bad_beep = qtc.Signal()
     signal_file_dropped = qtc.Signal(str)
+    signal_inputs_changed = qtc.Signal(bool)  # whether any input differs from the model on show
 
     TAB_NAMES = ("General", "Motor", "Enclosure", "System")
 
     def __init__(self):
         super().__init__()
         self.interactable_widgets = {}
+        self._tab_of_key = {}  # tab index of each input that holds a value
+        self._label_of_key = {}
+        self._built_values = None  # input values of the model on show; None before the first build
+        self._changed_keys = set()
         self._add_form_tabs()
         self.setAcceptDrops(True)
 
@@ -31,9 +65,55 @@ class InputSectionTabWidget(qtw.QTabWidget):
             self._make_form_for_enclosure_tab(),
             self._make_form_for_system_tab(),
         )
-        for tab_name, form in zip(self.TAB_NAMES, forms, strict=True):
+        for i_tab, (tab_name, form) in enumerate(zip(self.TAB_NAMES, forms, strict=True)):
             self.addTab(form, tab_name)
             self.interactable_widgets.update(form.interactable_widgets)
+
+            for key in form.get_form_values():  # push buttons hold no value and are left out
+                widget = form.interactable_widgets[key]
+                self._tab_of_key[key] = i_tab
+                if isinstance(widget, qtw.QWidget):  # a button group has no row label
+                    self._label_of_key[key] = form_label_of(widget)
+                _value_changed_signal(widget).connect(lambda *_, key=key: self._mark_if_changed(key))
+
+    def remember_built_values(self):
+        """Store the current input values and remove all highlights.
+
+        Call this right after the model is built from the form. When the user
+        then changes an input, its value is compared with the stored one: if they
+        differ, the input's label and tab are shown in HIGHLIGHT_COLOR, which
+        tells the user that the graphs do not show that change yet.
+        """
+        self._built_values = {key: self._saved_form_of(key) for key in self._tab_of_key}
+        for key in self._tab_of_key:
+            self._mark_if_changed(key)
+
+    def _saved_form_of(self, key: str) -> str:
+        """The value of an input as it would be written to a state file.
+
+        Values are compared in this form: a plain comparison would find the NaN
+        that an empty cell of the wire table gives (in the coil options) unequal
+        to itself.
+        """
+        return json.dumps(self.widget(self._tab_of_key[key]).get_value(key))
+
+    def _mark_if_changed(self, key: str):
+        if self._built_values is None:
+            return  # no model built yet to compare with
+
+        i_tab = self._tab_of_key[key]
+        changed = self._saved_form_of(key) != self._built_values[key]
+        if changed:
+            self._changed_keys.add(key)
+        else:
+            self._changed_keys.discard(key)
+
+        if label := self._label_of_key.get(key):
+            label.setStyleSheet(f"color: {HIGHLIGHT_COLOR.name()}" if changed else "")
+
+        tab_changed = any(self._tab_of_key[k] == i_tab for k in self._changed_keys)
+        self.tabBar().setTabTextColor(i_tab, HIGHLIGHT_COLOR if tab_changed else qtg.QColor())
+        self.signal_inputs_changed.emit(bool(self._changed_keys))
 
     def dragEnterEvent(self, event: qtg.QDragEnterEvent):
         """Accept file drag event if it contains URLs (files)."""

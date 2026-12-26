@@ -24,7 +24,7 @@ from utils.paths import get_main_dir
 from gui.dialogs import SettingsDialog, CurveExportMenu
 from gui.help_menu import show_file_paths, show_physics_constants
 from gui.coil_options import update_coil_options_combobox
-from gui.input_section_tab_widget import InputSectionTabWidget
+from gui.input_section_tab_widget import InputSectionTabWidget, HIGHLIGHT_COLOR
 from gui.plot_builders import PLOT_BUILDERS, apply_spec, graph_is_available
 from gui import labels
 from gui import report
@@ -302,6 +302,10 @@ class MainWindow(qtw.QMainWindow):
         # Drag and drop functionality
         self.input_form.signal_file_dropped.connect(self.load_state_from_file)
 
+        # the update button takes the highlight of the inputs the model does not reflect yet
+        self.input_form.signal_inputs_changed.connect(
+            lambda changed: self.update_button.setStyleSheet(f"color: {HIGHLIGHT_COLOR.name()}" if changed else ""))
+
         # settings connection
         app_settings.settings_changed.connect(self._settings_were_updated)
 
@@ -484,6 +488,7 @@ class MainWindow(qtw.QMainWindow):
                                     }
 
         self.update_all_results()
+        self.input_form.remember_built_values()
         self.signal_good_beep.emit()
         return True
 
