@@ -1,6 +1,6 @@
 # Klippel LPM clipboard import: decisions and open questions
 
-Status on 2026-12-26: evaluation done, no import code written yet.
+Status on 2026-12-27: implemented (`utils/klippel_lpm.py`, File menu action, `tests/test_klippel_lpm.py`).
 Branch: `import-klippel-lpm-data`
 
 Goal: a new module that imports Klippel LPM parameters from the clipboard.
@@ -17,17 +17,19 @@ Examples: `data/Attachments-Klippel LPM data examples.zip`. Tab-separated text
 ## Decided
 - The Bl input boxes stay at 2 decimals. The import rounds values to fit the boxes.
 - The results display of Bl stays at `:.4g`.
-- Le is set to 0 when the import has no Le value. LPM gives only Leach `K` and `n`,
-  so in practice Le becomes 0. No approximation from the Leach model.
+- Le is left as it is (LPM gives only Leach `K` and `n`). No approximation from the
+  Leach model.
 - Xpeak is left as it is.
-- After the import the user gets a list of the parameters that were imported and
-  the parameters that were not updated.
+- No summary dialog and no list of parameters that were not updated: the
+  highlighting shows what the import changed.
+- No preview before applying.
 - If the data has a `Vbox` row, it is imported into the enclosure `Vb` and the
   enclosure type is switched to closed box. Never import `f ct` as fs.
 - The import fills the form only. It does not run a model update.
-- Changed inputs are highlighted: the label and the tab name turn orange while the
-  value differs from the one the current model was built with. Implemented in
-  `InputSectionTabWidget.remember_built_values()`, so the import gets it for free.
+- Changed inputs are highlighted: the value, its tab and the update button turn red
+  while the value differs from the one the current model was built with (tab and
+  button only for active inputs). Implemented in `InputSectionTabWidget`, so the
+  import gets it for free.
 
 ## Mapping
 | App field | LPM row | Note |
@@ -36,7 +38,8 @@ Examples: `data/Attachments-Klippel LPM data examples.zip`. Tab-separated text
 | Sd | `Sd` (cm²) | direct |
 | Bl, Re | `Bl`, `Re` | rounded to 2 decimals |
 | Mms | `Mms` (g) | use motor mode `define_Bl_Re_Mms` |
-| Le | none | set to 0 (only Leach `K` and `n` are given) |
+| Mmd | `Mmd (Sd)` (g) | set on the Bl/Re/Mmd page, which also gets Bl and Re |
+| Le | none | left as it is (only Leach `K` and `n` are given) |
 | Xpeak | none | left as it is |
 | Coil and motor geometry, dead mass | none | coil mode cannot be filled |
 
@@ -56,22 +59,30 @@ Examples: `data/Attachments-Klippel LPM data examples.zip`. Tab-separated text
 - Units vary: `Lambda s` has unit `N/A` in `new 4.txt` but none in examples 1 to 3.
   `(using laser)` appears in different sections in different files.
 
-## Proposed, not yet confirmed
+## Also decided
 - A GUI-free parser module that matches on name, unit and section, not on row position.
-- A menu action "Import Klippel LPM from clipboard" with a preview before applying.
-- The preview shows the rounded values, the fields left unchanged, and the LPM
-  values next to the app-derived Kms, Qes and Qts.
-- Import Mms rather than Mmd. The app derives Mmd with its own air-load formula,
-  so it may differ from the LPM value.
-- Warn if `Series resistor` is not 0. Do not guess whether it belongs in Rext.
+  A value from the free-air section wins over an in-box one; rows only in the
+  in-box part (Vbox, Sd) are read from there.
+- A menu action "Import Klippel LPM from clipboard".
+- Feedback: good beep on success. When the clipboard holds no LPM parameters:
+  bad beep and a warning box, "No Klippel LPM parameters found in the clipboard."
+  / "Copy the parameter table from the LPM results and try again."
+- `Series resistor` is ignored, also when it is not 0, and never copied into Rext.
+  It is the measurement resistor entered on LPM's Method page, which LPM takes out
+  of the measured DC impedance, so the exported Re is the driver's own (Klippel's
+  docs: "The measured DC impedance comprises the series resistor and the DC voice
+  coil resistance"). No log entries for it or for values clamped by a box.
 - Leave excitation and system fields alone.
 - LPM equivalents for Qa and Ql were not found; they stay unchanged.
 
 ## Implementation notes
-- `Bl_p2`/`Bl_p3`, `Re_p2`/`Re_p3` and `Mmd_p2`/`Mms_p3` are synced on
-  `editingFinished`, which `setValue` does not trigger. The import must set both pages.
-- Spin boxes round and clamp silently, so compare what was applied with the source.
-- Handle variations: micro sign, decimal comma, missing rows, changed labels.
+- Both motor pages are set: `Bl_p2`, `Re_p2`, `Mmd_p2` (from `Mmd (Sd)`) and
+  `Bl_p3`, `Re_p3`, `Mms_p3` (from `Mms`). The pairs sync on `editingFinished`, which
+  `setValue` does not trigger, so each box is set directly. Mmd and Mms both come
+  from LPM, so their difference is LPM's air mass, not the app's formula.
+- Spin boxes round and clamp silently; the highlighted value shows what was set.
+- Handled variations: decimal comma, missing rows, unit spellings, section order. The
+  micro sign needs no handling: no row with a µ unit is read.
 
 ## Open questions
 None at the moment.

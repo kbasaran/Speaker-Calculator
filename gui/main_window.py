@@ -21,6 +21,7 @@ import pyperclip
 
 from config.app_config import APP_DEFINITIONS, ABOUT_TEXT, singleton_settings
 from utils.paths import get_main_dir
+from utils.klippel_lpm import parse_lpm
 from gui.dialogs import SettingsDialog, CurveExportMenu
 from gui.help_menu import show_file_paths, show_physics_constants
 from gui.coil_options import update_coil_options_combobox
@@ -95,6 +96,8 @@ class MainWindow(qtw.QMainWindow):
         new_window_action = file_menu.addAction("New window", self.duplicate_window)
         load_action = file_menu.addAction("Load state..", self.load_state_from_file)
         save_action = file_menu.addAction("Save state..", self.save_state_to_file)
+        file_menu.addSeparator()
+        lpm_action = file_menu.addAction("Import Klippel LPM from clipboard", self.import_klippel_lpm_from_clipboard)
         file_menu.addSeparator()
         report_action = file_menu.addAction("Create report..", self.create_report)
         file_menu.addSeparator()
@@ -425,6 +428,37 @@ class MainWindow(qtw.QMainWindow):
     def open_about_menu(self):
         text_box = pwi.ResultTextBox("About", ABOUT_TEXT, monospace=False)
         text_box.exec()
+
+    def import_klippel_lpm_from_clipboard(self):
+        """Fill the form with the driver parameters of a Klippel LPM table in the clipboard.
+
+        The model is not updated; the highlighting shows what was changed.
+        """
+        try:
+            lpm = parse_lpm(qtw.QApplication.clipboard().text())
+        except ValueError:
+            self.signal_bad_beep.emit()
+            message_box = qtw.QMessageBox(icon=qtw.QMessageBox.Warning,
+                                          windowTitle="Klippel LPM import",
+                                          text="No Klippel LPM parameters found in the clipboard.",
+                                          informativeText="Copy the parameter table from the LPM results and try again.",
+                                          )
+            message_box.exec()
+            return
+
+        form_keys = {"fs": ["fs"], "Qms": ["Qms"], "Sd": ["Sd"],
+                     "Bl": ["Bl_p2", "Bl_p3"], "Re": ["Re_p2", "Re_p3"],
+                     "Mmd": ["Mmd_p2"], "Mms": ["Mms_p3"], "Vbox": ["Vb"],
+                     }
+        self.input_form.set_values({key: value for parameter, value in lpm.items() for key in form_keys[parameter]})
+
+        if "Mms" in lpm:
+            motor_spec_type = self.input_form.interactable_widgets["motor_spec_type"]
+            motor_spec_type.setCurrentIndex(motor_spec_type.findData("define_Bl_Re_Mms"))
+        if "Vbox" in lpm:
+            self.input_form.set_values({"enclosure_type": 1})  # closed box
+
+        self.signal_good_beep.emit()
 
     def _not_implemented_popup(self):
         message_box = qtw.QMessageBox(icon=qtw.QMessageBox.Information,

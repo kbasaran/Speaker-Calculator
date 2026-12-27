@@ -95,6 +95,11 @@ class InputSectionTabWidget(qtw.QTabWidget):
                 self._tab_of_key[key] = i_tab
                 _value_changed_signal(widget).connect(lambda *_, key=key: self._mark_if_changed(key))
 
+    def set_values(self, values: dict):
+        "Set inputs by name, with values in SI units as in a state file."
+        for key, value in values.items():
+            self.widget(self._tab_of_key[key]).set_value(key, value)
+
     def remember_built_values(self):
         """Store the current input values and clear all highlights.
 
