@@ -43,7 +43,6 @@ from generictools.graphing_widget import MatplotlibWidget
 
 from config.app_config import APP_DEFINITIONS, singleton_settings
 from gui import labels
-from gui.input_section_tab_widget import form_label_of
 from gui import session_io
 from gui.plot_builders import PLOT_BUILDERS, apply_spec, graph_is_available
 from utils.paths import get_main_dir
@@ -201,25 +200,17 @@ def _unit_from_tooltip(tooltip: str) -> str:
     return UNIT_ABBREVIATIONS.get(unit, unit)
 
 
-def _is_on_inactive_page(widget) -> bool:
-    """Whether the widget sits on a QStackedWidget page that is not the shown one.
-
-    The inputs of the motor and resonator definitions live on stacked pages, and
-    the pages that are not on show stay *enabled* -- Qt only hides them -- so
-    isEnabled() alone would report a motor definition the model was not built
-    from. isVisible() cannot stand in for it either: it is False for every tab
-    that is not the current one, and the report covers all four tabs. Hence this
-    walk, which skips the stack a QTabWidget drives its own pages with.
-    """
-    child = widget
+def _label_for(widget) -> str | None:
+    "The text of the form-row label of a widget, or None when it has no label."
     parent = widget.parentWidget()
     while parent is not None:
-        if (isinstance(parent, qtw.QStackedWidget)
-                and not isinstance(parent.parentWidget(), qtw.QTabWidget)
-                and parent.currentWidget() is not child):
-            return True
-        child, parent = parent, parent.parentWidget()
-    return False
+        layout = parent.layout()
+        if isinstance(layout, qtw.QFormLayout):
+            label = layout.labelForField(widget)
+            if label is not None:
+                return label.text()
+        parent = parent.parentWidget()
+    return None
 
 
 def _display_value(widget) -> str:
@@ -267,10 +258,10 @@ def collect_extra_inputs(input_form, n_speaker: int = 1) -> list[tuple[str, list
             if isinstance(widget, qtw.QAbstractButton) and not isinstance(widget, qtw.QCheckBox):
                 continue  # a push button holds no value
 
-            # A button group is not a widget; judge it by the button that is on.
-            probe = widget.checkedButton() if isinstance(widget, qtw.QButtonGroup) else widget
-            if probe is None or not probe.isEnabled() or _is_on_inactive_page(probe):
+            if not input_form.input_is_active(name):
                 continue
+            # A button group is not a widget; its label and tooltip are read from the button that is on.
+            probe = widget.checkedButton() if isinstance(widget, qtw.QButtonGroup) else widget
 
             value = _display_value(widget)
             if not value:
@@ -278,8 +269,7 @@ def collect_extra_inputs(input_form, n_speaker: int = 1) -> list[tuple[str, list
             if name in INPUTS_VALUE_BEFORE_DASH:
                 value = value.split(" - ")[0].strip()
 
-            label = form_label_of(probe)
-            row = {"label": WIDGET_LABELS.get(name) or (label and label.text()) or name,
+            row = {"label": WIDGET_LABELS.get(name) or _label_for(probe) or name,
                    "value": value,
                    "unit": _unit_from_tooltip(probe.toolTip()),
                    "tooltip": probe.toolTip(),

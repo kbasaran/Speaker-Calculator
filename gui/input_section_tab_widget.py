@@ -14,17 +14,33 @@ logger = logging.getLogger(__name__)
 HIGHLIGHT_COLOR = qtg.QColor("#e5484d")  # mid-luminance red: readable on light and dark themes alike
 
 
-def form_label_of(widget: qtw.QWidget) -> qtw.QLabel | None:
-    "The label of the form row that holds the widget, or None when it has none."
+def _highlight_palette() -> qtg.QPalette:
+    "A palette with HIGHLIGHT_COLOR text in the enabled states; disabled widgets stay grey."
+    palette = qtg.QPalette()
+    for group in (qtg.QPalette.ColorGroup.Active, qtg.QPalette.ColorGroup.Inactive):
+        for role in (qtg.QPalette.ColorRole.Text,  # spin boxes, text boxes, editable combo boxes
+                     qtg.QPalette.ColorRole.ButtonText,  # combo boxes
+                     qtg.QPalette.ColorRole.WindowText,  # radio buttons
+                     ):
+            palette.setColor(group, role, HIGHLIGHT_COLOR)
+    return palette
+
+
+def _is_on_inactive_page(widget) -> bool:
+    """Whether the widget is on a hidden page of a QStackedWidget, not counting the tab pages.
+
+    Hidden pages stay enabled, so isEnabled() misses them, and isVisible() is
+    False on every tab that is not shown.
+    """
+    child = widget
     parent = widget.parentWidget()
     while parent is not None:
-        layout = parent.layout()
-        if isinstance(layout, qtw.QFormLayout):
-            label = layout.labelForField(widget)
-            if label is not None:
-                return label
-        parent = parent.parentWidget()
-    return None
+        if (isinstance(parent, qtw.QStackedWidget)
+                and not isinstance(parent.parentWidget(), qtw.QTabWidget)
+                and parent.currentWidget() is not child):
+            return True
+        child, parent = parent, parent.parentWidget()
+    return False
 
 
 def _value_changed_signal(widget) -> qtc.SignalInstance:
@@ -44,7 +60,7 @@ class InputSectionTabWidget(qtw.QTabWidget):
     signal_good_beep = qtc.Signal()
     signal_bad_beep = qtc.Signal()
     signal_file_dropped = qtc.Signal(str)
-    signal_inputs_changed = qtc.Signal(bool)  # whether any input differs from the model on show
+    signal_inputs_changed = qtc.Signal(bool)  # whether any active input differs from the model on show
 
     TAB_NAMES = ("General", "Motor", "Enclosure", "System")
 
@@ -52,9 +68,14 @@ class InputSectionTabWidget(qtw.QTabWidget):
         super().__init__()
         self.interactable_widgets = {}
         self._tab_of_key = {}  # tab index of each input that holds a value
-        self._label_of_key = {}
         self._built_values = None  # input values of the model on show; None before the first build
         self._changed_keys = set()
+
+        # Tab and button colours refresh after the current event, when a change has
+        # disabled or hidden other inputs. Restarting the timer merges bursts.
+        self._indicator_timer = qtc.QTimer(self, singleShot=True, interval=0)
+        self._indicator_timer.timeout.connect(self._update_change_indicators)
+
         self._add_form_tabs()
         self.setAcceptDrops(True)
 
@@ -72,48 +93,56 @@ class InputSectionTabWidget(qtw.QTabWidget):
             for key in form.get_form_values():  # push buttons hold no value and are left out
                 widget = form.interactable_widgets[key]
                 self._tab_of_key[key] = i_tab
-                if isinstance(widget, qtw.QWidget):  # a button group has no row label
-                    self._label_of_key[key] = form_label_of(widget)
                 _value_changed_signal(widget).connect(lambda *_, key=key: self._mark_if_changed(key))
 
     def remember_built_values(self):
-        """Store the current input values and remove all highlights.
+        """Store the current input values and clear all highlights.
 
-        Call this right after the model is built from the form. When the user
-        then changes an input, its value is compared with the stored one: if they
-        differ, the input's label and tab are shown in HIGHLIGHT_COLOR, which
-        tells the user that the graphs do not show that change yet.
+        Call after each model build. Inputs that later differ from the stored
+        values are highlighted, and so are their tab and the update button.
         """
         self._built_values = {key: self._saved_form_of(key) for key in self._tab_of_key}
         for key in self._tab_of_key:
             self._mark_if_changed(key)
 
-    def _saved_form_of(self, key: str) -> str:
-        """The value of an input as it would be written to a state file.
+    def input_is_active(self, key: str) -> bool:
+        """Whether the input takes part in the model: enabled and not on a hidden
+        stacked page. A button group is judged by its checked button."""
+        widget = self.interactable_widgets[key]
+        probe = widget.checkedButton() if isinstance(widget, qtw.QButtonGroup) else widget
+        return probe is not None and probe.isEnabled() and not _is_on_inactive_page(probe)
 
-        Values are compared in this form: a plain comparison would find the NaN
-        that an empty cell of the wire table gives (in the coil options) unequal
-        to itself.
-        """
+    def _saved_form_of(self, key: str) -> str:
+        """The input's value as written to a state file. Comparing in this form
+        treats NaN (from empty wire table cells) as equal to itself."""
         return json.dumps(self.widget(self._tab_of_key[key]).get_value(key))
 
     def _mark_if_changed(self, key: str):
         if self._built_values is None:
             return  # no model built yet to compare with
 
-        i_tab = self._tab_of_key[key]
         changed = self._saved_form_of(key) != self._built_values[key]
         if changed:
             self._changed_keys.add(key)
         else:
             self._changed_keys.discard(key)
 
-        if label := self._label_of_key.get(key):
-            label.setStyleSheet(f"color: {HIGHLIGHT_COLOR.name()}" if changed else "")
+        widget = self.interactable_widgets[key]
+        if isinstance(widget, qtw.QButtonGroup):  # of a choice, highlight the button that is on
+            for button in widget.buttons():
+                button.setPalette(_highlight_palette() if changed and button.isChecked() else qtg.QPalette())
+        else:
+            # a default-constructed palette drops the highlight and inherits the parent's again
+            widget.setPalette(_highlight_palette() if changed else qtg.QPalette())
 
-        tab_changed = any(self._tab_of_key[k] == i_tab for k in self._changed_keys)
-        self.tabBar().setTabTextColor(i_tab, HIGHLIGHT_COLOR if tab_changed else qtg.QColor())
-        self.signal_inputs_changed.emit(bool(self._changed_keys))
+        self._indicator_timer.start()
+
+    def _update_change_indicators(self):
+        "Colour the tabs, and signal for the update button, by the changed inputs that are active."
+        changed_tabs = {self._tab_of_key[key] for key in self._changed_keys if self.input_is_active(key)}
+        for i_tab in range(self.count()):
+            self.tabBar().setTabTextColor(i_tab, HIGHLIGHT_COLOR if i_tab in changed_tabs else qtg.QColor())
+        self.signal_inputs_changed.emit(bool(changed_tabs))
 
     def dragEnterEvent(self, event: qtg.QDragEnterEvent):
         """Accept file drag event if it contains URLs (files)."""
