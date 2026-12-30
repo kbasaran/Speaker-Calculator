@@ -104,6 +104,9 @@ class MainWindow(qtw.QMainWindow):
         quit_action = file_menu.addAction("Quit", self.close)  # this window only; the app exits with the last one
 
         edit_menu = menu_bar.addMenu("Edit")
+        self.revert_action = edit_menu.addAction("Revert changes", self.revert_changes)
+        self.revert_action.setEnabled(False)  # until an input is changed
+        edit_menu.addSeparator()
         settings_action = edit_menu.addAction("Settings..", lambda: SettingsDialog().exec())
 
         help_menu = menu_bar.addMenu("Help")
@@ -306,8 +309,7 @@ class MainWindow(qtw.QMainWindow):
         self.input_form.signal_file_dropped.connect(self.load_state_from_file)
 
         # the update button takes the highlight of the inputs the model does not reflect yet
-        self.input_form.signal_inputs_changed.connect(
-            lambda changed: self.update_button.setStyleSheet(f"color: {HIGHLIGHT_COLOR.name()}" if changed else ""))
+        self.input_form.signal_inputs_changed.connect(self._inputs_changed)
 
         # settings connection
         app_settings.settings_changed.connect(self._settings_were_updated)
@@ -473,6 +475,17 @@ class MainWindow(qtw.QMainWindow):
         if self.input_form.interactable_widgets["coil_options"].currentData():
             self.signal_good_beep.emit()
 
+
+    def _inputs_changed(self, any_active: bool, any_at_all: bool):
+        self.update_button.setStyleSheet(f"color: {HIGHLIGHT_COLOR.name()}" if any_active else "")
+        self.revert_action.setEnabled(any_at_all)
+
+    def revert_changes(self):
+        "Set the inputs back to those of the model on show. Title and notes are not affected."
+        self.input_form.revert_to_built_values()
+        # a failed update has replaced the results with its error message
+        self.results_textbox.setHtml(_rule_under_h2(self.speaker_model_state["summary_html"]))
+        self.signal_good_beep.emit()
 
     def _update_model_button_clicked(self) -> bool:
         """Rebuild the model from the form and refresh everything shown.
