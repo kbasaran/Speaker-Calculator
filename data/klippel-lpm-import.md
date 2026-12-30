@@ -1,7 +1,7 @@
 # Klippel LPM clipboard import: decisions and status
 
-Status on 2026-12-27: implemented and committed. Not yet tried with a table copied
-directly from LPM.
+Status on 2026-12-29: implemented and committed. Tested with a table copied directly
+from LPM (Leach inductance model); the menu action and highlighting work too.
 Branch: `import-klippel-lpm-data`
 
 Goal: import Klippel LPM parameters from the clipboard into the input form.
@@ -100,7 +100,7 @@ Export format, from `new 4.txt`:
   `(using laser)` appears in different sections in different files.
 
 ## Open questions
-- Try the import with a table copied directly from LPM before merging to master.
+- Test with LPM data that has Le in it. Only the Leach method was tested so far.
 
 ## References
 - https://docs.klippel.de/db-lab/transducer-parameter-identification/lpm/lpm.html

@@ -2,6 +2,7 @@
 
 
 # Important features to add
+test the Klippel LPM import with LPM data that has Le in it (only tested with the Leach method so far)
 
 
 # Nice to have
