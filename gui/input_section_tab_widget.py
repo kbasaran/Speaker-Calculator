@@ -60,7 +60,8 @@ class InputSectionTabWidget(qtw.QTabWidget):
     signal_good_beep = qtc.Signal()
     signal_bad_beep = qtc.Signal()
     signal_file_dropped = qtc.Signal(str)
-    signal_inputs_changed = qtc.Signal(bool)  # whether any active input differs from the model on show
+    signal_inputs_changed = qtc.Signal(bool, bool)  # whether any active input, and any input at all,
+                                                    # differs from the model on show
 
     TAB_NAMES = ("General", "Motor", "Enclosure", "System")
 
@@ -110,6 +111,30 @@ class InputSectionTabWidget(qtw.QTabWidget):
         for key in self._tab_of_key:
             self._mark_if_changed(key)
 
+    def revert_to_built_values(self):
+        """Set all inputs back to the values stored by remember_built_values().
+
+        This includes inputs that are disabled or on a hidden page.
+        """
+        if self._built_values is None:
+            return  # no model built yet to go back to
+
+        for key, saved_form in self._built_values.items():
+            value = json.loads(saved_form)
+            widget = self.interactable_widgets[key]
+            if isinstance(widget, qtw.QComboBox):
+                # Restore the items too: the coil options are replaced on each coil
+                # calculation, and the same text can then stand for other data.
+                with qtc.QSignalBlocker(widget):
+                    widget.clear()
+                    for text, data in value["items"]:
+                        widget.addItem(text, data)
+                    widget.setCurrentIndex(-1)
+                widget.setCurrentIndex(value["current_index"])  # signals, so the form follows
+            else:
+                self.widget(self._tab_of_key[key]).set_value(key, value)
+            self._mark_if_changed(key)
+
     def input_is_active(self, key: str) -> bool:
         """Whether the input takes part in the model: enabled and not on a hidden
         stacked page. A button group is judged by its checked button."""
@@ -147,7 +172,7 @@ class InputSectionTabWidget(qtw.QTabWidget):
         changed_tabs = {self._tab_of_key[key] for key in self._changed_keys if self.input_is_active(key)}
         for i_tab in range(self.count()):
             self.tabBar().setTabTextColor(i_tab, HIGHLIGHT_COLOR if i_tab in changed_tabs else qtg.QColor())
-        self.signal_inputs_changed.emit(bool(changed_tabs))
+        self.signal_inputs_changed.emit(bool(changed_tabs), bool(self._changed_keys))
 
     def dragEnterEvent(self, event: qtg.QDragEnterEvent):
         """Accept file drag event if it contains URLs (files)."""

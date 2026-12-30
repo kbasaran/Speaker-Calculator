@@ -125,6 +125,13 @@ class MainWindow(qtw.QMainWindow):
             "Update results",
             "Update the underlying model and recalculate. Click this each time you modify the user form.",
             )
+        self.revert_button = pwi.PushButton(
+            "revert_changes",
+            "Revert changes",
+            "Set all inputs back to the values of the model on show, i.e. those of the last update."
+            "\nTitle and notes are not affected.",
+            )
+        self.revert_button.setEnabled(False)  # until an input is changed
 
         self.title_textbox = qtw.QLineEdit()
         self.notes_textbox = qtw.QPlainTextEdit()
@@ -222,8 +229,11 @@ class MainWindow(qtw.QMainWindow):
 
         # lh_boxlayout.addSpacing(text_height / 2)
         # lh_boxlayout.addWidget(pwi.SunkenLine())
-        self.update_button.setMinimumHeight(text_height * 5)
-        lh_boxlayout.addWidget(self.update_button)
+        update_buttons_layout = qtw.QHBoxLayout()
+        for button, stretch in ((self.update_button, 2), (self.revert_button, 1)):
+            button.setMinimumHeight(text_height * 5)
+            update_buttons_layout.addWidget(button, stretch)
+        lh_boxlayout.addLayout(update_buttons_layout)
 
         lh_boxlayout.addWidget(pwi.SunkenLine())
 
@@ -293,6 +303,7 @@ class MainWindow(qtw.QMainWindow):
         self.input_form.interactable_widgets["update_coil_choices"]\
             .clicked.connect(self.update_coil_choices_button_clicked)
         self.update_button.clicked.connect(self._update_model_button_clicked)
+        self.revert_button.clicked.connect(self._revert_button_clicked)
         for button in self.graph_data_choice.buttons():
             button_id = self.graph_data_choice.button_group.id(button)
             button.pressed.connect(lambda arg1=button_id: self.update_graph(arg1))
@@ -306,8 +317,7 @@ class MainWindow(qtw.QMainWindow):
         self.input_form.signal_file_dropped.connect(self.load_state_from_file)
 
         # the update button takes the highlight of the inputs the model does not reflect yet
-        self.input_form.signal_inputs_changed.connect(
-            lambda changed: self.update_button.setStyleSheet(f"color: {HIGHLIGHT_COLOR.name()}" if changed else ""))
+        self.input_form.signal_inputs_changed.connect(self._inputs_changed)
 
         # settings connection
         app_settings.settings_changed.connect(self._settings_were_updated)
@@ -473,6 +483,17 @@ class MainWindow(qtw.QMainWindow):
         if self.input_form.interactable_widgets["coil_options"].currentData():
             self.signal_good_beep.emit()
 
+
+    def _inputs_changed(self, any_active: bool, any_at_all: bool):
+        self.update_button.setStyleSheet(f"color: {HIGHLIGHT_COLOR.name()}" if any_active else "")
+        self.revert_button.setEnabled(any_at_all)
+
+    def _revert_button_clicked(self):
+        "Set the inputs back to those of the model on show."
+        self.input_form.revert_to_built_values()
+        # a failed update has replaced the results with its error message
+        self.results_textbox.setHtml(_rule_under_h2(self.speaker_model_state["summary_html"]))
+        self.signal_good_beep.emit()
 
     def _update_model_button_clicked(self) -> bool:
         """Rebuild the model from the form and refresh everything shown.
