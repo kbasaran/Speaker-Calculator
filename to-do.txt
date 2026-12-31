@@ -1,6 +1,16 @@
 # Bugs
 
 
+# Testing, in order of priority
+1. compare the model with a reference: closed box, vented and passive radiator cases against
+   textbook formulas or another program (data/compare_vented_unibox.sscf needs the matching UniBox results)
+2. test Le in the model: free-air impedance against the standard formula,
+   and a tiny Le giving nearly the same result as Le = 0
+3. test loading old save files: only the 0.7 to 0.8 conversion has tests (utils/version_convert.py)
+4. test coil winding (core/coil_winding.py)
+5. run the tests on every push with a GitHub workflow
+
+
 # Important features to add
 
 
@@ -23,10 +33,9 @@ sig = np.sin(cphase)
 
 
 add:
-- Peak displacement at 1020Hz: 0.0143 mm
+- Peak displacement at 1020Hz: 0.0143 mm (at a frequency the user chooses)
 - Peak displacement overall: 0.313 mm
 
+show the definitions of terms (see above) in the Help menu
 
-from Claude
- Recommendations (naming, dead code, documented limits)
-  6. No voice-coil inductance Le anywhere — impedance has no HF rise and SPL ignores Le. Already acknowledged in the impedance title; flagging in case HF accuracy matters.
+move the old experiment scripts in "tests/test apps" to a folder that is not called tests
