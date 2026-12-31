@@ -55,15 +55,15 @@ class TestInputForm(unittest.TestCase):
         self.app.processEvents()
 
     def revert(self):
-        self.assertTrue(self.window.revert_action.isEnabled())
-        self.window.revert_action.trigger()
+        self.assertTrue(self.window.revert_button.isEnabled())
+        self.window.revert_button.click()
         self.app.processEvents()
 
     def assert_unchanged(self, state: dict):
         self.assertEqual(repr(self.window.get_state()), repr(state))
         self.assertEqual(self.form._changed_keys, set())
         self.assertEqual(self.window.update_button.styleSheet(), "")
-        self.assertFalse(self.window.revert_action.isEnabled())
+        self.assertFalse(self.window.revert_button.isEnabled())
 
     def test_import_fills_form(self):
         self.import_lpm(read_example("new 4.txt"))
