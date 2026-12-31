@@ -16,7 +16,7 @@ from PySide6 import QtWidgets as qtw
 import utils.file_io as fio
 from config.app_config import singleton_settings
 from gui.main_window import MainWindow
-from tests.test_klippel_lpm import read_example
+from tests.test_klippel_lpm import FREE_AIR_LE, FREE_AIR_LEACH, IN_BOX_LE
 from utils.paths import get_main_dir
 
 
@@ -66,14 +66,27 @@ class TestInputForm(unittest.TestCase):
         self.assertFalse(self.window.revert_action.isEnabled())
 
     def test_import_fills_form(self):
-        self.import_lpm(read_example("new 4.txt"))
+        self.import_lpm(IN_BOX_LE)
         state = self.window.get_state()
-        expected = dict(fs=234.2, Qms=5.18, Sd=34.21e-4, Bl_p2=2.91, Bl_p3=2.91, Re_p2=2.58, Re_p3=2.58,
-                        Mmd_p2=3.637e-3, Mms_p3=3.863e-3, Vb=0.150e-3)
+        expected = dict(fs=100, Qms=4.26, Sd=50e-4, Bl_p2=5.13, Bl_p3=5.13, Re_p2=4.4, Re_p3=4.4,
+                        Le=0.25e-3, Mmd_p2=5.5e-3, Mms_p3=6e-3, Vb=3e-3)
         for key, value in expected.items():
             self.assertAlmostEqual(state[key], value, places=9, msg=key)
         self.assertEqual(state["motor_spec_type"]["current_data"], "define_Bl_Re_Mms")
         self.assertEqual(state["enclosure_type"], 1)
+
+    def test_import_with_inductance(self):
+        self.import_lpm(FREE_AIR_LE)
+        self.assertAlmostEqual(self.window.get_state()["Le"], 0.25e-3, places=9)
+        self.assertIn("Le", self.form._changed_keys)
+        self.assertTrue(self.window._update_model_button_clicked())
+        self.assertAlmostEqual(self.window.speaker_model_state["system"].combined.Le, 0.25e-3, places=9)
+
+    def test_import_without_inductance_keeps_le(self):
+        "Leach's K and n are not converted to an Le."
+        self.widgets["Le"].setValue(0.5)
+        self.import_lpm(FREE_AIR_LEACH)
+        self.assertAlmostEqual(self.window.get_state()["Le"], 0.5e-3, places=9)
 
     def test_import_without_lpm_data_leaves_form(self):
         state = self.window.get_state()
@@ -84,7 +97,7 @@ class TestInputForm(unittest.TestCase):
 
     def test_revert_import(self):
         state = self.window.get_state()
-        self.import_lpm(read_example("new 4.txt"))
+        self.import_lpm(IN_BOX_LE)
         self.revert()
         self.assert_unchanged(state)
 
@@ -98,7 +111,7 @@ class TestInputForm(unittest.TestCase):
         self.assertEqual((state["user_title"], state["user_notes"]), ("new title", "new notes"))
 
     def test_revert_goes_back_to_last_update(self):
-        self.import_lpm(read_example("new 4.txt"))
+        self.import_lpm(IN_BOX_LE)
         self.assertTrue(self.window._update_model_button_clicked())
         self.app.processEvents()
         state = self.window.get_state()

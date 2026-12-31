@@ -449,7 +449,7 @@ class MainWindow(qtw.QMainWindow):
             return
 
         form_keys = {"fs": ["fs"], "Qms": ["Qms"], "Sd": ["Sd"],
-                     "Bl": ["Bl_p2", "Bl_p3"], "Re": ["Re_p2", "Re_p3"],
+                     "Bl": ["Bl_p2", "Bl_p3"], "Re": ["Re_p2", "Re_p3"], "Le": ["Le"],
                      "Mmd": ["Mmd_p2"], "Mms": ["Mms_p3"], "Vbox": ["Vb"],
                      }
         self.input_form.set_values({key: value for parameter, value in lpm.items() for key in form_keys[parameter]})

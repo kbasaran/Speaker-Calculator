@@ -2,6 +2,7 @@
 
 Status on 2026-12-29: implemented and committed. Tested with a table copied directly
 from LPM (Leach inductance model); the menu action and highlighting work too.
+Le import added on 2026-12-31.
 Branch: `import-klippel-lpm-data`
 
 Goal: import Klippel LPM parameters from the clipboard into the input form.
@@ -14,7 +15,6 @@ Goal: import Klippel LPM parameters from the clipboard into the input form.
 - The LPM import: parser `utils/klippel_lpm.py`, File menu action
   "Import Klippel LPM from clipboard" (`MainWindow.import_klippel_lpm_from_clipboard`),
   `InputSectionTabWidget.set_values()`, tests `tests/test_klippel_lpm.py`.
-- New example `new 4.txt` (in-box measurement) in the examples zip.
 
 ## Change highlighting
 - An input whose value differs from the one the current model was built with is
@@ -47,12 +47,13 @@ Goal: import Klippel LPM parameters from the clipboard into the input form.
 | Sd | `Sd` (cm²) | |
 | Bl_p2, Bl_p3 | `Bl` | the box shows 2 decimals |
 | Re_p2, Re_p3 | `Re` | the box shows 2 decimals |
+| Le | `Le` (mH) | when present; `L2` and `R2` are not read |
 | Mmd_p2 | `Mmd (Sd)` (g) | |
 | Mms_p3 | `Mms` (g) | |
 | motor_spec_type | | switched to `define_Bl_Re_Mms` when `Mms` is found |
 | Vb | `Vbox` (l) | when present; enclosure type then switched to closed box |
 
-Left as they are: Le (LPM gives only the Leach `K` and `n`; no approximation),
+Left as they are: Le when LPM gives only the Leach `K` and `n` (no approximation),
 Xpeak, Rext, Qa, Ql (no LPM equivalent found), dead mass, coil and motor geometry,
 excitation and system fields.
 
@@ -69,7 +70,7 @@ excitation and system fields.
 
 ## Parser (`utils/klippel_lpm.py`)
 - `parse_lpm(text)` returns the parameters found, in SI units, keyed `fs`, `Qms`,
-  `Sd`, `Bl`, `Re`, `Mms`, `Mmd`, `Vbox`. Raises `ValueError` when none is found.
+  `Sd`, `Bl`, `Re`, `Le`, `Mms`, `Mmd`, `Vbox`. Raises `ValueError` when none is found.
 - Rows are matched by name (lower case, spaces removed) and unit, not by position.
   A row with an unknown unit, a value that is not a number, or a value that is not
   positive is left out.
@@ -80,12 +81,15 @@ excitation and system fields.
   needs no handling: no row with a µ unit is read.
 
 ## Example data
-`data/Attachments-Klippel LPM data examples.zip`. Tab-separated text (name, value,
+Kept in `private/klippel-lpm/`, which git ignores: `new 4/5/6.txt` hold real measurements
+that must not become public. The tests use invented values. Tab-separated text (name, value,
 unit, description), UTF-8, CRLF.
 - `new 1/2/3 - randomized.txt`: free air only, no section headers. Randomized and not
   self-consistent (in example 2, Mms is lower than Mmd): parser tests only.
 - `new 4.txt`: measured in a sealed box. Self-consistent: fs, Qms and Qes recompute
   from Mms, Cms, Rms, Bl and Re within 0.2 %, and Vact = Vas·Vbox/(Vas+Vbox).
+- `new 5.txt` (free air) and `new 6.txt` (in box): inductance model with `Le`, `L2` and
+  `R2` instead of `K` and `n`.
 
 Export format, from `new 4.txt`:
 - Two sections, `***** DRIVER *****` and `*** DRIVER IN BOX ***`. Re, K, n, Bl, Qtp,
@@ -95,12 +99,12 @@ Export format, from `new 4.txt`:
   `Rect`. `Qmct` and `Qect` are described as "in free air", but they are in-box values.
 - `Vbox` (l), `Series resistor`, `Sd`, `rmse Z` and `rmse Hx` come after both sections.
 - Mmct = Mms and Rmct = Rms, so the free-air values look derived from the box
-  measurement with Vbox. Kmct − Kms = 11.04 N/mm against 10.83 N/mm from ρc²Sd²/Vbox.
+  measurement with Vbox. Kmct − Kms agrees with ρc²Sd²/Vbox within about 2 %.
 - Units vary: `Lambda s` has unit `N/A` in `new 4.txt` but none in examples 1 to 3.
   `(using laser)` appears in different sections in different files.
 
 ## Open questions
-- Test with LPM data that has Le in it. Only the Leach method was tested so far.
+None.
 
 ## References
 - https://docs.klippel.de/db-lab/transducer-parameter-identification/lpm/lpm.html

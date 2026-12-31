@@ -7,8 +7,6 @@ measurement in a sealed enclosure has two sections, "***** DRIVER *****" and
 driver's own values are taken from the section that is not the in-box one.
 """
 
-import re
-
 # Parameter -> (row names, unit -> factor to SI). Row names are compared in
 # lower case with spaces removed.
 PARAMETERS = {
@@ -17,12 +15,11 @@ PARAMETERS = {
     "Sd": (("sd",), {"cm²": 1e-4, "cm2": 1e-4, "cm^2": 1e-4, "m²": 1, "m2": 1, "m^2": 1}),
     "Bl": (("bl",), {"n/a": 1, "tm": 1, "t·m": 1}),
     "Re": (("re",), {"ohm": 1, "Ω": 1, "ω": 1}),
+    "Le": (("le",), {"mh": 1e-3, "h": 1}),
     "Mms": (("mms",), {"g": 1e-3, "kg": 1}),
     "Mmd": (("mmd", "mmd(sd)"), {"g": 1e-3, "kg": 1}),
     "Vbox": (("vbox",), {"l": 1e-3, "liter": 1e-3, "litre": 1e-3, "m³": 1, "m3": 1, "m^3": 1}),
 }
-
-_SECTION_HEADER = re.compile(r"^\*+\s*(.*?)\s*\*+$")
 
 
 def parse_lpm(text: str) -> dict[str, float]:
@@ -37,8 +34,8 @@ def parse_lpm(text: str) -> dict[str, float]:
 
     for line in text.splitlines():
         cells = [cell.strip() for cell in line.split("\t")]
-        if header := _SECTION_HEADER.match(cells[0]):
-            in_box = "BOX" in header.group(1).upper()
+        if cells[0].startswith("*") and cells[0].endswith("*"):  # section header
+            in_box = "BOX" in cells[0].upper()
             continue
         if len(cells) < 2:
             continue

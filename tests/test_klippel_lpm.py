@@ -5,21 +5,68 @@ Run from the repository root:
 """
 
 import unittest
-import zipfile
-from pathlib import Path
 
 from utils.klippel_lpm import parse_lpm
 
-EXAMPLES_ZIP = Path(__file__).parents[1] / "data" / "Attachments-Klippel LPM data examples.zip"
-EXAMPLES_DIR = "Attachments-Klippel LPM data examples/"
+
+def lpm_table(*rows: str) -> str:
+    "Rows of 'name|value|unit|description' as LPM copies them: tab-separated, CRLF."
+    return "".join(row.replace("|", "\t") + "\r\n" for row in rows)
 
 
-def read_example(file_name: str) -> str:
-    with zipfile.ZipFile(EXAMPLES_ZIP) as zf:
-        return zf.read(EXAMPLES_DIR + file_name).decode("utf-8")
+# Tables in the format of an LPM export. All values are invented, not measured:
+# do not put measured data here, the repository is public.
+_LEACH = ("K|0.0123|Ohm|parameter of Leach's inductance model", "n|0.654||parameter of Leach's inductance model")
+_LE_L2_R2 = ("Le|0.250|mH|frequency independent part of voice coil inductance",
+             "L2|0.070|mH|para-inductance of voice coil",
+             "R2|0.80|Ohm|electrical resistance due to eddy current losses")
 
 
-class TestExamples(unittest.TestCase):
+def _driver_rows(inductance_rows: tuple) -> tuple:
+    return ("Electrical Parameters|||",
+            "Re|4.40|Ohm|electrical voice coil resistance at DC",
+            *inductance_rows,
+            "Cmes|300|µF|electrical capacitance representing moving mass",
+            "fs|100.0|Hz|driver resonance frequency ",
+            "|||",
+            "Mechanical Parameters|||",
+            "(using laser)|||",
+            "Mms|6.000|g|mechanical mass of driver diaphragm assembly including air load and voice coil",
+            "Mmd (Sd)|5.500|g|mechanical mass of voice coil and diaphragm without air load  ",
+            "Rms|0.900|kg/s|mechanical resistance of  total-driver losses",
+            "Kms|2.40|N/mm|mechanical stiffness of driver suspension",
+            "Bl|5.127|N/A|force factor (Bl product)",
+            "|||",
+            "Loss factors|||",
+            "Qtp|0.600||total Q-factor considering all losses",
+            "Qms|4.256||mechanical Q-factor of driver in free air considering Rms only",
+            "Qes|0.700||electrical Q-factor of driver in free air considering Re only",
+            "|||")
+
+
+# The in-box section repeats Re, Bl and the inductance. They differ here, unlike in
+# a real export, to show which section is read.
+_IN_BOX_ROWS = ("*** DRIVER IN BOX ***|||",
+                "Re|9.90|Ohm|electrical voice coil resistance at DC",
+                "Le|0.880|mH|frequency independent part of voice coil inductance",
+                "f ct|199.0|Hz|driver resonance frequency in enclosure",
+                "Mmct|9.900|g|mechanical mass of driver diaphragm assembly including air load and voice coil",
+                "Bl|9.900|N/A|force factor (Bl product)",
+                "Qmct|9.900||mechanical Q-factor of driver in free air considering Rmct only",
+                "|||")
+
+FREE_AIR_LEACH = lpm_table(*_driver_rows(_LEACH), "Series resistor|0.00|Ohm|resistance of series resistor",
+                           "Sd|50.00|cm²|diaphragm area")
+FREE_AIR_LE = lpm_table(*_driver_rows(_LE_L2_R2), "Series resistor|0.00|Ohm|resistance of series resistor",
+                        "Sd|50.00|cm²|diaphragm area")
+IN_BOX_LE = lpm_table("***** DRIVER *****|||", *_driver_rows(_LE_L2_R2), *_IN_BOX_ROWS,
+                      "Series resistor|0.00|Ohm|resistance of series resistor",
+                      "Vbox|3.000|l|volume of enclosure", "Sd|50.00|cm²|diaphragm area")
+
+DRIVER_VALUES = dict(fs=100, Qms=4.256, Sd=50e-4, Bl=5.127, Re=4.4, Mms=6e-3, Mmd=5.5e-3)
+
+
+class TestFullTables(unittest.TestCase):
 
     def assert_parameters(self, parsed: dict, expected: dict):
         self.assertEqual(set(parsed), set(expected))
@@ -27,24 +74,15 @@ class TestExamples(unittest.TestCase):
             self.assertAlmostEqual(parsed[key], value, places=12, msg=key)
 
     def test_free_air(self):
-        self.assert_parameters(parse_lpm(read_example("new 1 - randomized.txt")),
-                               dict(fs=134.2, Qms=10.177, Sd=31.09e-4, Bl=3.337, Re=2.16,
-                                    Mms=4.725e-3, Mmd=4.232e-3))
+        "Leach's K and n give no Le."
+        self.assert_parameters(parse_lpm(FREE_AIR_LEACH), DRIVER_VALUES)
+
+    def test_with_inductance(self):
+        self.assert_parameters(parse_lpm(FREE_AIR_LE), DRIVER_VALUES | dict(Le=0.25e-3))
 
     def test_in_box(self):
-        # The driver section comes first; the in-box section repeats Re and Bl and
-        # has its own resonance ("f ct") and Q values, which must not be read.
-        self.assert_parameters(parse_lpm(read_example("new 4.txt")),
-                               dict(fs=234.2, Qms=5.178, Sd=34.21e-4, Bl=2.908, Re=2.58,
-                                    Mms=3.863e-3, Mmd=3.637e-3, Vbox=0.150e-3))
-
-    def test_all_examples_parse(self):
-        with zipfile.ZipFile(EXAMPLES_ZIP) as zf:
-            names = [name for name in zf.namelist() if name.endswith(".txt")]
-        self.assertEqual(len(names), 4)
-        for name in names:
-            parsed = parse_lpm(read_example(name.removeprefix(EXAMPLES_DIR)))
-            self.assertLessEqual({"fs", "Qms", "Sd", "Bl", "Re", "Mms", "Mmd"}, set(parsed), name)
+        # The in-box section has its own resonance ("f ct") and Q values, which must not be read.
+        self.assert_parameters(parse_lpm(IN_BOX_LE), DRIVER_VALUES | dict(Le=0.25e-3, Vbox=3e-3))
 
 
 class TestVariations(unittest.TestCase):
@@ -54,11 +92,11 @@ class TestVariations(unittest.TestCase):
         self.assertEqual(parse_lpm(text), {"Re": 2.5})
 
     def test_in_box_only_rows_are_read(self):
-        text = "***** DRIVER *****\nRe\t2.50\tOhm\n*** DRIVER IN BOX ***\nVbox\t0.150\tl\n"
-        self.assertAlmostEqual(parse_lpm(text)["Vbox"], 0.150e-3)
+        text = "***** DRIVER *****\nRe\t2.50\tOhm\n*** DRIVER IN BOX ***\nVbox\t3.000\tl\n"
+        self.assertAlmostEqual(parse_lpm(text)["Vbox"], 3e-3)
 
     def test_decimal_comma_and_crlf(self):
-        self.assertEqual(parse_lpm("fs\t134,2\tHz\t\r\nQms\t10,177\t\t\r\n"), {"fs": 134.2, "Qms": 10.177})
+        self.assertEqual(parse_lpm("fs\t100,5\tHz\t\r\nQms\t4,256\t\t\r\n"), {"fs": 100.5, "Qms": 4.256})
 
     def test_unusable_rows_are_left_out(self):
         text = ("fs\t100\tHz\n"
